@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Traffic Rush</title>
+  <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #070913; font-family: 'Segoe UI', Roboto, sans-serif; color: #fff; }
+    #game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    .overlay {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; background: rgba(7, 9, 19, 0.78);
+      backdrop-filter: blur(6px); z-index: 10; padding: 20px; text-align: center;
+    }
+    .hidden { display: none !important; }
+    h1 {
+      font-size: clamp(2.4rem, 7vw, 4.2rem); font-weight: 900; letter-spacing: 2px;
+      text-transform: uppercase; background: linear-gradient(90deg, #ff3b5c, #ff9900, #00f0ff);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      text-shadow: 0 0 30px rgba(255, 59, 92, 0.35); margin-bottom: 10px;
+    }
+    p.sub { color: #b8c4e0; font-size: 1rem; margin-bottom: 28px; max-width: 360px; }
+    .btn {
+      background: linear-gradient(135deg, #ff3b5c, #ff7b00); border: none; color: #fff;
+      font-size: 1.15rem; font-weight: 800; padding: 15px 40px; border-radius: 50px;
+      cursor: pointer; box-shadow: 0 8px 25px rgba(255, 59, 92, 0.45);
+      transition: transform 0.15s ease; margin: 8px; min-width: 220px;
+    }
+    .btn:active { transform: scale(0.95); }
+    .btn-secondary {
+      background: linear-gradient(135deg, #00c6ff, #0072ff);
+      box-shadow: 0 8px 25px rgba(0, 114, 255, 0.4);
+    }
+    #hud {
+      position: fixed; top: 14px; left: 14px; right: 14px; display: flex;
+      justify-content: space-between; align-items: center; z-index: 5; pointer-events: none;
+    }
+    .stat-box {
+      background: rgba(12, 18, 36, 0.78); border: 1px solid rgba(0, 240, 255, 0.28);
+      padding: 8px 14px; border-radius: 12px; font-weight: 700; font-size: 0.95rem;
+    }
+    .stat-box span { color: #00f0ff; }
+    #mute-btn {
+      pointer-events: auto; background: rgba(12, 18, 36, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.25); color: #fff;
+      padding: 8px 13px; border-radius: 12px; font-size: 1rem; cursor: pointer;
+    }
+    #toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: rgba(20, 25, 45, 0.95); border: 1px solid #ff9900;
+      padding: 10px 20px; border-radius: 25px; font-size: 0.9rem; z-index: 20;
+    }
+    .score-card {
+      background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 16px; padding: 16px 28px; margin-bottom: 20px;
+    }
+    .score-card div { margin: 6px 0; font-size: 1.1rem; }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <div id="hud" class="hidden">
+    <div class="stat-box">SCORE: <span id="score-val">0</span></div>
+    <div class="stat-box">COINS: <span id="coin-val">0</span></div>
+    <button id="mute-btn" title="Toggle Sound">🔊</button>
+  </div>
+
+  <div id="start-screen" class="overlay">
+    <h1>Traffic Rush</h1>
+    <p class="sub">Dodge incoming 3D highway traffic, grab coins, and beat your best distance!</p>
+    <button id="play-btn" class="btn">PLAY NOW</button>
+    <p style="margin-top:16px;font-size:0.82rem;color:#7f8ea8;">Tap Left/Right or Swipe • Arrow Keys / A & D</p>
+  </div>
+
+  <div id="gameover-screen" class="overlay hidden">
+    <h1>CRASHED!</h1>
+    <div class="score-card">
+      <div>Score: <strong id="final-score" style="color:#00f0ff;">0</strong></div>
+      <div>Best: <strong id="best-score" style="color:#ff9900;">0</strong></div>
+      <div>Coins: <strong id="final-coins" style="color:#ffd700;">0</strong></div>
+    </div>
+    <button id="revive-btn" class="btn btn-secondary">📺 Watch Ad to Continue</button>
+    <button id="restart-btn" class="btn">PLAY AGAIN</button>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+
+  <script>
+    // CrazyGames SDK Safe Wrapper
+    let cgSDK = null;
+    window.addEventListener('load', async () => {
+      try {
+        if (window.CrazyGames && window.CrazyGames.SDK) {
+          await window.CrazyGames.SDK.init();
+          cgSDK = window.CrazyGames.SDK;
+        }
+      } catch (e) { console.log('SDK init fallback:', e); }
+    });
+
+    function notifyGameplayStart() { try { cgSDK?.game?.gameplayStart(); } catch (e) {} }
+    function notifyGameplayStop() { try { cgSDK?.game?.gameplayStop(); } catch (e) {} }
+    function notifyHappyTime() { try { cgSDK?.game?.happytime(); } catch (e) {} }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.add('hidden'), 2600);
+    }
+
+    // Web Audio Synth
+    let audioCtx = null, muted = false;
+    function playTone(freq, type, dur, vol = 0.12) {
+      if (muted) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type; osc.frequency.value = freq;
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + dur);
+      } catch (e) {}
+    }
+
+    document.getElementById('mute-btn').onclick = () => {
+      muted = !muted;
+      document.getElementById('mute-btn').textContent = muted ? '🔇' : '🔊';
+    };
+
+    // Three.js Setup
+    const canvas = document.getElementById('game-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x070913);
+    scene.fog = new THREE.FogExp2(0x070913, 0.016);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 160);
+    camera.position.set(0, 5.2, 9.5);
+    camera.lookAt(0, 1, -8);
+
+    const ambient = new THREE.AmbientLight(0xffffff, 0.65);
+    scene.add(ambient);
+    const dirLight = new THREE.DirectionalLight(0x00f0ff, 1.1);
+    dirLight.position.set(8, 18, 10);
+    scene.add(dirLight);
+
+    // Road & Lanes
+    const LANES = [-3.2, 0, 3.2];
+    const roadGeo = new THREE.PlaneGeometry(11, 220);
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x15192b, roughness: 0.8 });
+    const road = new THREE.Mesh(roadGeo, roadMat);
+    road.rotation.x = -Math.PI / 2;
+    road.position.z = -80;
+    scene.add(road);
+
+    // Neon Side Rails
+    const railGeo = new THREE.BoxGeometry(0.3, 0.6, 220);
+    const railMat = new THREE.MeshStandardMaterial({ color: 0xff3b5c, emissive: 0xff1e42, emissiveIntensity: 0.6 });
+    const leftRail = new THREE.Mesh(railGeo, railMat);
+    leftRail.position.set(-5.6, 0.3, -80);
+    const rightRail = leftRail.clone();
+    rightRail.position.x = 5.6;
+    scene.add(leftRail, rightRail);
+
+    // Dashed Lane Dividers
+    const dashes = [];
+    const dashGeo = new THREE.BoxGeometry(0.18, 0.05, 2.4);
+    const dashMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+    for (let z = 10; z > -160; z -= 8) {
+      [-1.6, 1.6].forEach(x => {
+        const d = new THREE.Mesh(dashGeo, dashMat);
+        d.position.set(x, 0.03, z);
+        scene.add(d);
+        dashes.push(d);
+      });
+    }
+
+    // Player Car
+    const playerGroup = new THREE.Group();
+    const bodyMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.6, 0.65, 3.1),
+      new THREE.MeshStandardMaterial({ color: 0x00f0ff, emissive: 0x006688, metalness: 0.5, roughness: 0.2 })
+    );
+    bodyMesh.position.y = 0.55;
+    const cabinMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.25, 0.55, 1.5),
+      new THREE.MeshStandardMaterial({ color: 0x0b132b, metalness: 0.8, roughness: 0.1 })
+    );
+    cabinMesh.position.set(0, 1.05, -0.15);
+    playerGroup.add(bodyMesh, cabinMesh);
+    scene.add(playerGroup);
+
+    // Game State
+    let currentLane = 1;
+    let isPlaying = false, score = 0, coins = 0, speed = 0.55, spawnTimer = 0, usedRevive = false;
+    let bestScore = Number(localStorage.getItem('traffic_rush_best') || 0);
+    const obstacles = [], coinItems = [];
+
+    function spawnEntity() {
+      const laneIdx = Math.floor(Math.random() * 3);
+      const x = LANES[laneIdx];
+      if (Math.random() < 0.28) {
+        const coin = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.55, 0.55, 0.2, 16),
+          new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xaa7700 })
+        );
+        coin.rotation.z = Math.PI / 2;
+        coin.position.set(x, 0.8, -110);
+        scene.add(coin);
+        coinItems.push(coin);
+      } else {
+        const isTruck = Math.random() < 0.35;
+        const colors = [0xff3b5c, 0xff9900, 0x9b5de5, 0x00f5d4];
+        const col = colors[Math.floor(Math.random() * colors.length)];
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(1.75, isTruck ? 1.5 : 0.9, isTruck ? 4.4 : 3.0),
+          new THREE.MeshStandardMaterial({ color: col, roughness: 0.35 })
+        );
+        mesh.position.set(x, isTruck ? 0.8 : 0.55, -110);
+        scene.add(mesh);
+        obstacles.push(mesh);
+      }
+    }
+
+    function clearEntities(nearOnly = false) {
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        if (!nearOnly || obstacles[i].position.z > -45) {
+          scene.remove(obstacles[i]);
+          obstacles.splice(i, 1);
+        }
+      }
+      if (!nearOnly) {
+        coinItems.forEach(c => scene.remove(c));
+        coinItems.length = 0;
+      }
+    }
+
+    function startGame(revive = false) {
+      if (!revive) {
+        clearEntities(false);
+        score = 0; coins = 0; speed = 0.58; currentLane = 1; usedRevive = false;
+        playerGroup.position.x = LANES[1];
+      } else {
+        clearEntities(true);
+      }
+      isPlaying = true;
+      document.getElementById('start-screen').classList.add('hidden');
+      document.getElementById('gameover-screen').classList.add('hidden');
+      document.getElementById('hud').classList.remove('hidden');
+      playTone(520, 'triangle', 0.15);
+      notifyGameplayStart();
+    }
+
+    function gameOver() {
+      isPlaying = false;
+      notifyGameplayStop();
+      playTone(130, 'sawtooth', 0.35, 0.2);
+      const finalPts = Math.floor(score);
+      if (finalPts > bestScore) {
+        bestScore = finalPts;
+        localStorage.setItem('traffic_rush_best', bestScore);
+        notifyHappyTime();
+      }
+      document.getElementById('final-score').textContent = finalPts;
+      document.getElementById('best-score').textContent = bestScore;
+      document.getElementById('final-coins').textContent = coins;
+      document.getElementById('revive-btn').classList.toggle('hidden', usedRevive);
+      document.getElementById('hud').classList.add('hidden');
+      document.getElementById('gameover-screen').classList.remove('hidden');
+    }
+
+    // Controls
+    function moveLeft() { if (isPlaying && currentLane > 0) { currentLane--; playTone(380, 'sine', 0.08, 0.08); } }
+    function moveRight() { if (isPlaying && currentLane < 2) { currentLane++; playTone(440, 'sine', 0.08, 0.08); } }
+
+    window.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') moveLeft();
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') moveRight();
+    });
+
+    let touchStartX = null;
+    window.addEventListener('touchstart', e => {
+      if (e.target.tagName === 'BUTTON') return;
+      touchStartX = e.touches[0].clientX;
+    }, { passive: true });
+
+    window.addEventListener('touchend', e => {
+      if (!isPlaying || touchStartX === null || e.target.tagName === 'BUTTON') return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      if (Math.abs(dx) > 25) {
+        dx < 0 ? moveLeft() : moveRight();
+      } else {
+        touchStartX < window.innerWidth / 2 ? moveLeft() : moveRight();
+      }
+      touchStartX = null;
+    });
+
+    document.getElementById('play-btn').onclick = () => startGame(false);
+    document.getElementById('restart-btn').onclick = () => startGame(false);
+    document.getElementById('revive-btn').onclick = () => {
+      if (!cgSDK || !cgSDK.ad) {
+        showToast('Watch ad not available right now');
+        return;
+      }
+      cgSDK.ad.requestAd('rewarded', {
+        adStarted: () => { isPlaying = false; },
+        adFinished: () => { usedRevive = true; startGame(true); },
+        adError: () => { showToast('Watch ad not available right now'); }
+      });
+    };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Main Loop
+    function animate() {
+      requestAnimationFrame(animate);
+      if (isPlaying) {
+        score += speed * 0.45;
+        speed = Math.min(1.45, speed + 0.00018);
+        document.getElementById('score-val').textContent = Math.floor(score);
+        document.getElementById('coin-val').textContent = coins;
+
+        // Smooth lane transition & tilt
+        const targetX = LANES[currentLane];
+        const diff = targetX - playerGroup.position.x;
+        playerGroup.position.x += diff * 0.22;
+        playerGroup.rotation.z = -diff * 0.14;
+
+        // Move dashes
+        dashes.forEach(d => {
+          d.position.z += speed;
+          if (d.position.z > 14) d.position.z = -154;
+        });
+
+        // Spawn logic
+        spawnTimer += speed;
+        if (spawnTimer > 15) {
+          spawnEntity();
+          spawnTimer = 0;
+        }
+
+        // Update Obstacles
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+          const ob = obstacles[i];
+          ob.position.z += speed * 1.15;
+          if (Math.abs(ob.position.z) < 2.5 && Math.abs(ob.position.x - playerGroup.position.x) < 1.25) {
+            gameOver();
+            break;
+          }
+          if (ob.position.z > 16) {
+            scene.remove(ob);
+            obstacles.splice(i, 1);
+          }
+        }
+
+        // Update Coins
+        for (let i = coinItems.length - 1; i >= 0; i--) {
+          const c = coinItems[i];
+          c.position.z += speed;
+          c.rotation.y += 0.08;
+          if (Math.abs(c.position.z) < 2.2 && Math.abs(c.position.x - playerGroup.position.x) < 1.35) {
+            coins++;
+            score += 25;
+            playTone(880, 'sine', 0.12, 0.12);
+            scene.remove(c);
+            coinItems.splice(i, 1);
+            continue;
+          }
+          if (c.position.z > 16) {
+            scene.remove(c);
+            coinItems.splice(i, 1);
+          }
+        }
+      }
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+  </html>
+  
